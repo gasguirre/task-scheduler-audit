@@ -26,6 +26,10 @@
 
     The output holds each task's full command line, including any password it flags. Mask it before you share it.
 
+    Each task also gets a Severity from its worst flag: Fix (LastRunFailed, ProgramNotFound, SecretInArguments,
+    StoresPassword), Check (LastRunNotStarted, NoTimeLimit, BarePwsh, UsesVBScript) or Note (OnlyWhenLoggedOn,
+    RunsAsSystem, Disabled). The HTML report lists Fix first.
+
     The flags are hints, not verdicts: a task can be meant to run as SYSTEM. Read each one before you change it.
 
 .PARAMETER ComputerName
@@ -68,6 +72,14 @@ $notStartedResults = @(2147946720, 0x420)   # 2147946720 = 0x800710E0; a hex lit
 $serviceAccounts = @('SYSTEM', 'NT AUTHORITY\SYSTEM', 'LOCALSYSTEM', 'S-1-5-18',
                      'LOCAL SERVICE', 'NT AUTHORITY\LOCAL SERVICE', 'LOCALSERVICE', 'S-1-5-19',
                      'NETWORK SERVICE', 'NT AUTHORITY\NETWORK SERVICE', 'NETWORKSERVICE', 'S-1-5-20')
+# How much each flag needs a look. Notes describe how a task is set up and are often intended, so they never
+# outrank a failure in the report or count towards "needs a look".
+$flagSeverity = @{
+    LastRunFailed = 'Fix'; ProgramNotFound = 'Fix'; SecretInArguments = 'Fix'; StoresPassword = 'Fix'
+    LastRunNotStarted = 'Check'; NoTimeLimit = 'Check'; BarePwsh = 'Check'; UsesVBScript = 'Check'
+    OnlyWhenLoggedOn = 'Note'; RunsAsSystem = 'Note'; Disabled = 'Note'
+}
+$severityRank = @{ Fix = 0; Check = 1; Note = 2; '' = 3 }
 $secretPattern = '(?i)(-password\s|/p\s|/rp\s|pwd=|password=|apikey|api_key|-token\s|secret=)'
 
 function Get-AuditRow {
@@ -127,6 +139,7 @@ function Get-AuditRow {
         LastResult     = if ($null -ne $lastResult) { '0x{0:X}' -f [int64]$lastResult } else { $null }
         NextRun        = $nextRun
         TimeLimit      = $limit
+        Severity       = $(foreach ($level in 'Fix', 'Check', 'Note') { if ($flags | Where-Object { $flagSeverity[$_] -eq $level }) { $level; break } })
         Flags          = ($flags -join ', ')
     }
 }
@@ -160,14 +173,15 @@ foreach ($computer in $ComputerName) {
 }
 
 if ($Html) {
-    $flagged = @($rows | Where-Object { $_.Flags }).Count
+    $toFix = @($rows | Where-Object { $_.Severity -eq 'Fix' }).Count
+    $toCheck = @($rows | Where-Object { $_.Severity -eq 'Check' }).Count
     $head = '<style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#222}table{border-collapse:collapse;font-size:13px}' +
             'th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}th{background:#f2f2f2}' +
-            'td:nth-child(3){color:#a40000;font-weight:600}td:nth-child(6){word-break:break-all;max-width:32em}</style>'
-    $pre = "<h1>Scheduled task audit</h1><p>$($rows.Count) tasks on $($ComputerName -join ', '), $flagged with at least one flag. " +
+            'td:nth-child(3){font-weight:600}td:nth-child(7){word-break:break-all;max-width:32em}</style>'
+    $pre = "<h1>Scheduled task audit</h1><p>$($rows.Count) tasks on $($ComputerName -join ', '), $toFix to fix, $toCheck to check; the rest carry notes at most. " +
            "Generated $(Get-Date -Format 'yyyy-MM-dd HH:mm'). Read-only: nothing was changed.</p>"
-    $rows | Sort-Object { -not $_.Flags }, Computer, TaskPath, TaskName |
-        ConvertTo-Html -Head $head -PreContent $pre -Property Computer, TaskName, Flags, TaskPath, State, Command, RunAs, LogonType, LastRun, LastResult, NextRun |
+    $rows | Sort-Object { $severityRank[[string]$_.Severity] }, Computer, TaskPath, TaskName |
+        ConvertTo-Html -Head $head -PreContent $pre -Property Computer, TaskName, Severity, Flags, TaskPath, State, Command, RunAs, LogonType, LastRun, LastResult, NextRun |
         Out-File -FilePath $Html -Encoding utf8
     Write-Verbose "Wrote $Html"
 }

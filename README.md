@@ -39,13 +39,15 @@ Works in Windows PowerShell 5.1 and PowerShell 7, on Windows 8 / Server 2012 and
 | ProgramNotFound | The program is a full path that doesn't exist (checked on the local computer only). |
 | Disabled | The task is disabled. |
 
+Each task also gets a **Severity** from its worst flag: **Fix** (LastRunFailed, ProgramNotFound, SecretInArguments, StoresPassword), **Check** (LastRunNotStarted, NoTimeLimit, BarePwsh, UsesVBScript) or **Note** (OnlyWhenLoggedOn, RunsAsSystem, Disabled). The HTML report lists Fix first, so a real failure isn't buried under notes.
+
 The flags are hints, not verdicts. Read each task before you change it.
 
 ## Output
 
 **The output and the HTML report hold each task's full command line, including any password the script flags. Mask them before you share them.**
 
-One object per task: Computer, TaskPath, TaskName, State, RunAs, LogonType, RunLevel, Command, LastRun, LastResult (hex), NextRun, TimeLimit, Flags.
+One object per task: Computer, TaskPath, TaskName, Severity, State, RunAs, LogonType, RunLevel, Command, LastRun, LastResult (hex), NextRun, TimeLimit, Flags.
 
 ## Licence
 
