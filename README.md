@@ -28,9 +28,10 @@ Works in Windows PowerShell 5.1 and PowerShell 7, on Windows 8 / Server 2012 and
 | Flag | Why it matters |
 |---|---|
 | LastRunFailed | The last run returned something other than 0, 0x41301 (running) or 0x41303 (not yet run). |
+| LastRunNotStarted | The last start was refused (0x800710E0) or skipped because a run was still going (0x420), so the program never ran. |
 | RunsAsSystem | Runs as SYSTEM, LOCAL SERVICE or NETWORK SERVICE. Often fine, worth knowing. |
 | StoresPassword | Logs on with a saved password, which breaks when the password changes. |
-| OnlyWhenLoggedOn | Runs only while its user is signed in, so nothing happens overnight. |
+| OnlyWhenLoggedOn | Runs only while its user, or a member of its group, is signed in, so nothing happens overnight. |
 | NoTimeLimit | No execution time limit, so with the default "do not start a new instance" rule one hung run blocks every later one. |
 | SecretInArguments | The command line looks like it carries a password or key, readable by anyone who can view the task. |
 | BarePwsh | Starts `pwsh` with no path, so it depends on PATH, which a per-user PowerShell install may not give the task's account. |
@@ -41,6 +42,8 @@ Works in Windows PowerShell 5.1 and PowerShell 7, on Windows 8 / Server 2012 and
 The flags are hints, not verdicts. Read each task before you change it.
 
 ## Output
+
+**The output and the HTML report hold each task's full command line, including any password the script flags. Mask them before you share them.**
 
 One object per task: Computer, TaskPath, TaskName, State, RunAs, LogonType, RunLevel, Command, LastRun, LastResult (hex), NextRun, TimeLimit, Flags.
 

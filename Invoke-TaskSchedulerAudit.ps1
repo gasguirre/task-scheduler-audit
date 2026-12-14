@@ -9,9 +9,12 @@
 
       LastRunFailed      The last run returned something other than success (0), "running" (0x41301) or
                          "has not yet run" (0x41303).
+      LastRunNotStarted  The last start was refused (0x800710E0) or skipped because a run was still going
+                         (0x420): the task did not start, rather than its program failing.
       RunsAsSystem       Runs as SYSTEM, LOCAL SERVICE or NETWORK SERVICE.
       StoresPassword     Logs on with a saved password, which stops working when that password changes.
-      OnlyWhenLoggedOn   Runs only while its user is signed in, so it does nothing overnight or after sign-out.
+      OnlyWhenLoggedOn   Runs only while its user, or a member of its group, is signed in, so it does nothing
+                         overnight or after sign-out.
       NoTimeLimit        Has no execution time limit, so with the default "do not start a new instance" rule a
                          hung run blocks every later one.
       SecretInArguments  Its command line looks like it carries a password or key.
@@ -20,6 +23,8 @@
       UsesVBScript       Runs wscript, cscript or a .vbs file.
       ProgramNotFound    Its program is a full path that does not exist on that computer.
       Disabled           The task is disabled.
+
+    The output holds each task's full command line, including any password it flags. Mask it before you share it.
 
     The flags are hints, not verdicts: a task can be meant to run as SYSTEM. Read each one before you change it.
 
@@ -58,6 +63,8 @@ Set-StrictMode -Version 2
 
 # Last Run Result values that do not mean a failure: success, currently running, has not yet run.
 $okResults = @(0, 0x41301, 0x41303)
+# Results that mean the task was not started at all, so the program never ran.
+$notStartedResults = @(2147946720, 0x420)   # 2147946720 = 0x800710E0; a hex literal that size reads as a negative int
 $serviceAccounts = @('SYSTEM', 'NT AUTHORITY\SYSTEM', 'LOCALSYSTEM', 'S-1-5-18',
                      'LOCAL SERVICE', 'NT AUTHORITY\LOCAL SERVICE', 'LOCALSERVICE', 'S-1-5-19',
                      'NETWORK SERVICE', 'NT AUTHORITY\NETWORK SERVICE', 'NETWORKSERVICE', 'S-1-5-20')
@@ -69,6 +76,8 @@ function Get-AuditRow {
     $actions = @($Task.Actions | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskExecAction' })
     $commands = @($actions | ForEach-Object { (($_.Execute, $_.Arguments) -ne $null) -join ' ' })
     $commandLine = $commands -join ' ; '
+    # A task whose actions call a COM handler (common for Windows' own tasks) has no command line to show.
+    if (-not $commandLine -and @($Task.Actions).Count -gt 0) { $commandLine = '(COM handler)' }
 
     $runAs = $Task.Principal.UserId
     if (-not $runAs) { $runAs = $Task.Principal.GroupId }
@@ -84,10 +93,14 @@ function Get-AuditRow {
     }
 
     $flags = New-Object System.Collections.Generic.List[string]
-    if ($null -ne $lastRun -and $null -ne $lastResult -and ($okResults -notcontains [int64]$lastResult)) { $flags.Add('LastRunFailed') }
+    if ($null -ne $lastRun -and $null -ne $lastResult) {
+        if ($notStartedResults -contains [int64]$lastResult) { $flags.Add('LastRunNotStarted') }
+        elseif ($okResults -notcontains [int64]$lastResult) { $flags.Add('LastRunFailed') }
+    }
     if ($runAs -and ($serviceAccounts -contains $runAs.ToUpperInvariant())) { $flags.Add('RunsAsSystem') }
     if ($logonType -eq 'Password') { $flags.Add('StoresPassword') }
-    if ($logonType -eq 'Interactive') { $flags.Add('OnlyWhenLoggedOn') }
+    # Group principals run in a signed-in member's session, so they wait for a sign-in just as Interactive does.
+    if ($logonType -eq 'Interactive' -or $logonType -eq 'Group') { $flags.Add('OnlyWhenLoggedOn') }
     $limit = [string] $Task.Settings.ExecutionTimeLimit
     if ($limit -eq 'PT0S') { $flags.Add('NoTimeLimit') }
     if ($commandLine -match $secretPattern) { $flags.Add('SecretInArguments') }
@@ -150,11 +163,11 @@ if ($Html) {
     $flagged = @($rows | Where-Object { $_.Flags }).Count
     $head = '<style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#222}table{border-collapse:collapse;font-size:13px}' +
             'th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}th{background:#f2f2f2}' +
-            'td:last-child{color:#a40000;font-weight:600}</style>'
+            'td:nth-child(3){color:#a40000;font-weight:600}td:nth-child(6){word-break:break-all;max-width:32em}</style>'
     $pre = "<h1>Scheduled task audit</h1><p>$($rows.Count) tasks on $($ComputerName -join ', '), $flagged with at least one flag. " +
            "Generated $(Get-Date -Format 'yyyy-MM-dd HH:mm'). Read-only: nothing was changed.</p>"
     $rows | Sort-Object { -not $_.Flags }, Computer, TaskPath, TaskName |
-        ConvertTo-Html -Head $head -PreContent $pre -Property Computer, TaskPath, TaskName, State, RunAs, LogonType, Command, LastRun, LastResult, NextRun, Flags |
+        ConvertTo-Html -Head $head -PreContent $pre -Property Computer, TaskName, Flags, TaskPath, State, Command, RunAs, LogonType, LastRun, LastResult, NextRun |
         Out-File -FilePath $Html -Encoding utf8
     Write-Verbose "Wrote $Html"
 }
